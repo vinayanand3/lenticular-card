@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Lenticular Card</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Cinzel:wght@400;600&family=Space+Mono:wght@400;700&display=swap');
+
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+body {
+min-height: 100dvh;
+background: #080808;
+display: flex;
+flex-direction: column;
+align-items: center;
+justify-content: center;
+font-family: ‘Space Mono’, monospace;
+overflow: hidden;
+user-select: none;
+}
+
+.scene { perspective: 900px; }
+.card-wrapper { transform-style: preserve-3d; border-radius: 20px; }
+
+.card {
+width: min(84vw, 340px);
+aspect-ratio: 63 / 88;
+border-radius: 20px;
+position: relative;
+overflow: hidden;
+box-shadow:
+0 0 0 1px rgba(200,170,80,0.18),
+0 40px 100px rgba(0,0,0,0.95);
+cursor: grab;
+touch-action: none;
+}
+.card:active { cursor: grabbing; }
+
+/* Canvas is THE entire visual — fills the card completely */
+#lc {
+position: absolute; inset: 0;
+width: 100%; height: 100%;
+border-radius: 20px;
+}
+
+/* Upload hint overlay — only shown before image loaded */
+.upload-hint {
+position: absolute; inset: 0; z-index: 2;
+display: flex; flex-direction: column;
+align-items: center; justify-content: center;
+gap: 8px; pointer-events: none;
+transition: opacity 0.4s;
+}
+.upload-hint.hidden { opacity: 0; }
+.hint-icon { font-size: 22px; color: rgba(255,255,255,0.25); }
+.hint-text {
+font-size: 8px; letter-spacing: 0.3em; text-transform: uppercase;
+color: rgba(255,255,255,0.2);
+/* shift down to sit in the middle of the image area (below top band) */
+margin-top: 20%;
+}
+
+/* Sheen — holographic gloss on top of everything */
+.sheen {
+position: absolute; inset: 0; z-index: 3;
+border-radius: 20px; pointer-events: none;
+mix-blend-mode: screen;
+}
+
+/* ── UI below card ── */
+.ui {
+margin-top: 20px; text-align: center;
+color: rgba(255,255,255,0.2); font-size: 9px;
+letter-spacing: 0.2em; text-transform: uppercase; line-height: 2;
+}
+.pills { display: flex; gap: 10px; justify-content: center; margin-top: 8px; }
+.pill {
+font-size: 8px; background: rgba(255,255,255,0.04);
+border: 1px solid rgba(255,255,255,0.07); border-radius: 100px;
+padding: 4px 14px; letter-spacing: 0.1em; color: rgba(255,255,255,0.26);
+min-width: 76px; transition: color 0.1s;
+}
+.btn-row { display: flex; gap: 10px; justify-content: center; margin-top: 12px; flex-wrap: wrap; }
+
+/* label wraps hidden input — most reliable mobile trigger, NO capture attr */
+.upload-label {
+display: inline-flex; align-items: center; justify-content: center;
+background: rgba(200,170,80,0.08); border: 1px solid rgba(200,170,80,0.3);
+border-radius: 100px; color: rgba(220,190,110,0.85);
+font-family: ‘Space Mono’, monospace; font-size: 8px;
+letter-spacing: 0.2em; text-transform: uppercase;
+padding: 10px 22px; cursor: pointer; transition: all 0.2s;
+}
+.upload-label:hover, .upload-label:active {
+background: rgba(200,170,80,0.18); color: #fff;
+}
+/* visually hidden but NOT display:none — iOS requires it in DOM flow */
+#fileInput {
+position: absolute; width: 1px; height: 1px;
+opacity: 0; clip: rect(0,0,0,0); overflow: hidden;
+}
+
+.ui-btn {
+background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.09);
+border-radius: 100px; color: rgba(255,255,255,0.42);
+font-family: ‘Space Mono’, monospace; font-size: 8px;
+letter-spacing: 0.2em; text-transform: uppercase;
+padding: 10px 20px; cursor: pointer; transition: all 0.2s;
+}
+.ui-btn:hover  { background: rgba(255,255,255,0.09); color: rgba(255,255,255,0.85); }
+.ui-btn.active { background: rgba(255,255,255,0.09); color: #fff; border-color: rgba(255,255,255,0.25); }
+.ui-btn.danger { border-color: rgba(255,80,80,0.22); color: rgba(255,110,110,0.45); }
+.ui-btn.danger:hover { background: rgba(255,50,50,0.08); color: rgba(255,150,150,0.9); }
+
+.blend-row { display: none; gap: 8px; justify-content: center; margin-top: 12px; flex-wrap: wrap; }
+.blend-row.show { display: flex; }
+.blend-chip {
+font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase;
+padding: 9px 16px; border-radius: 100px; cursor: pointer;
+border: 1px solid rgba(255,255,255,0.12); color: rgba(255,255,255,0.45);
+background: rgba(255,255,255,0.03); font-family: ‘Space Mono’, monospace; transition: all 0.15s;
+}
+.blend-chip.active, .blend-chip:hover {
+background: rgba(255,255,255,0.12); color: rgba(255,255,255,0.95);
+border-color: rgba(255,255,255,0.3);
+}
+.mode-tag { display: block; margin-top: 8px; font-size: 7px; letter-spacing: 0.2em; color: rgba(255,255,255,0.15); }
+</style>
+
+</head>
+<body>
+
+<div class="scene">
+  <div class="card-wrapper" id="wrapper">
+    <div class="card" id="card">
+      <canvas id="lc"></canvas>
+      <div class="upload-hint" id="uploadHint">
+        <div class="hint-icon">✦</div>
+        <div class="hint-text">Upload a photo</div>
+      </div>
+      <div class="sheen" id="sheen"></div>
+    </div>
+  </div>
+</div>
+
+<!-- NO capture attribute = Camera + Photo Library + Files on iOS -->
+
+<input type="file" id="fileInput" accept="image/*">
+
+<div class="ui">
+  <div>Tilt your device or drag the card</div>
+  <div class="pills">
+    <div class="pill" id="px">X: 0.0°</div>
+    <div class="pill" id="py">Y: 0.0°</div>
+  </div>
+  <div class="btn-row">
+    <label class="upload-label" for="fileInput">⬆ Upload Photo</label>
+    <button class="ui-btn" id="gyroBtn">Enable Gyroscope</button>
+    <button class="ui-btn danger" id="clearBtn" style="display:none">✕ Clear</button>
+  </div>
+  <div class="blend-row" id="blendRow">
+    <button class="blend-chip" data-blend="color">Color</button>
+    <button class="blend-chip" data-blend="hue">Hue</button>
+    <button class="blend-chip active" data-blend="overlay">Overlay</button>
+    <button class="blend-chip" data-blend="screen">Screen</button>
+    <button class="blend-chip" data-blend="hard-light">Hard Light</button>
+  </div>
+  <span class="mode-tag" id="modeTag">Mouse / Touch mode</span>
+</div>
+
+<script>
+(function () {
+  const card       = document.getElementById('card');
+  const wrapper    = document.getElementById('wrapper');
+  const canvas     = document.getElementById('lc');
+  const ctx        = canvas.getContext('2d');
+  const sheen      = document.getElementById('sheen');
+  const elPx       = document.getElementById('px');
+  const elPy       = document.getElementById('py');
+  const gyroBtn    = document.getElementById('gyroBtn');
+  const clearBtn   = document.getElementById('clearBtn');
+  const fileInput  = document.getElementById('fileInput');
+  const modeTag    = document.getElementById('modeTag');
+  const uploadHint = document.getElementById('uploadHint');
+  const blendRow   = document.getElementById('blendRow');
+
+  let tiltX = 0, tiltY = 0, targX = 0, targY = 0;
+  let gyroOn = false, introDone = false;
+  let uploadedImage = null;
+  let blendMode = 'overlay';
+
+  /* ── Colour palette ── */
+  const stops = [
+    { t: 0.00, rgb: [130,   0, 255] },
+    { t: 0.20, rgb: [  0,  80, 255] },
+    { t: 0.40, rgb: [  0, 210, 200] },
+    { t: 0.60, rgb: [ 80, 220,  60] },
+    { t: 0.80, rgb: [255, 160,   0] },
+    { t: 1.00, rgb: [255,  20,  80] },
+  ];
+  const colorLabels = ['VOID','AZURE','PRISM','JADE','SOLAR','NOVA'];
+
+  function lerp(a, b, t) { return a + (b - a) * t; }
+  function samplePalette(u) {
+    u = Math.max(0, Math.min(1, u));
+    for (let i = 0; i < stops.length - 1; i++) {
+      const a = stops[i], b = stops[i+1];
+      if (u <= b.t) {
+        const f = (u - a.t) / (b.t - a.t);
+        return [lerp(a.rgb[0],b.rgb[0],f), lerp(a.rgb[1],b.rgb[1],f), lerp(a.rgb[2],b.rgb[2],f)];
+      }
+    }
+    return stops[stops.length-1].rgb.slice();
+  }
+
+  /* ── Canvas sizing ── */
+  let W, H;
+  function resize() {
+    const r = card.getBoundingClientRect();
+    W = Math.round(r.width  * devicePixelRatio);
+    H = Math.round(r.height * devicePixelRatio);
+    canvas.width  = W;
+    canvas.height = H;
+    canvas.style.width  = r.width  + 'px';
+    canvas.style.height = r.height + 'px';
+  }
+
+  /* ── Cover-fit image ── */
+  function drawImageCover(img) {
+    const imgAR = img.naturalWidth / img.naturalHeight;
+    const canAR = W / H;
+    let sw, sh, sx, sy;
+    if (imgAR > canAR) {
+      sh = img.naturalHeight; sw = sh * canAR;
+      sy = 0; sx = (img.naturalWidth - sw) / 2;
+    } else {
+      sw = img.naturalWidth; sh = sw / canAR;
+      sx = 0; sy = (img.naturalHeight - sh) / 2;
+    }
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, W, H);
+  }
+
+  /* ── Build horizontal colour gradient ── */
+  function buildColorGrad(tiltU) {
+    const N = 60;
+    const grad = ctx.createLinearGradient(0, 0, W, 0);
+    for (let i = 0; i <= N; i++) {
+      const xn = i / N;
+      const shimmer = Math.sin((xn * 1.5 + tiltU * 1.5) * Math.PI * 2) * 0.10;
+      const u = Math.max(0, Math.min(1, tiltU + shimmer));
+      const [r, g, b] = samplePalette(u);
+      grad.addColorStop(xn, `rgb(${Math.round(r)},${Math.round(g)},${Math.round(b)})`);
+    }
+    return grad;
+  }
+
+  /* ── Draw the frame directly onto canvas ──────────────────
+     Everything is drawn in canvas coordinates.
+     The frame is gold strokes drawn AFTER the colour/image
+     so they always sit on top and catch the colour wash.
+  ─────────────────────────────────────────────────────────── */
+  function drawFrame(tiltU, tx) {
+    /* Tight pad — just 8px from card edge so the photo fills most of the card */
+    const pad   = Math.round(W * 0.024);
+    const left  = pad;
+    const right = W - pad;
+    const top   = pad;
+    const bot   = H - pad;
+
+    /* Text band heights — compact strips at top and bottom inside the border */
+    const bandH      = Math.round(H * 0.09);
+    const topBandBot = top  + bandH;
+    const botBandTop = bot  - bandH;
+
+    /* ── Gold colour that shifts with the hue ── */
+    const [cr, cg, cb] = samplePalette(tiltU);
+    const goldR = Math.round(lerp(220, cr, 0.22));
+    const goldG = Math.round(lerp(170, cg, 0.22));
+    const goldB = Math.round(lerp(30,  cb, 0.22));
+    const gold    = `rgba(${goldR},${goldG},${goldB},1)`;
+    const goldDim = `rgba(${goldR},${goldG},${goldB},0.55)`;
+    const black   = 'rgba(0,0,0,0.9)';
+
+    ctx.save();
+    ctx.lineJoin = 'miter';
+
+    /* ── Single outer rectangle: black halo then gold line ── */
+    const blackW = Math.max(6, W * 0.018);
+    const goldW  = Math.max(2, W * 0.006);
+
+    // Black halo pass
+    ctx.beginPath();
+    ctx.rect(left, top, right - left, bot - top);
+    ctx.strokeStyle = black;
+    ctx.lineWidth   = blackW;
+    ctx.stroke();
+    // Gold pass
+    ctx.beginPath();
+    ctx.rect(left, top, right - left, bot - top);
+    ctx.strokeStyle = gold;
+    ctx.lineWidth   = goldW;
+    ctx.stroke();
+
+    /* ── Corner diamonds (at each corner of the rect) ── */
+    const ds = Math.round(W * 0.028); // diamond half-size
+    function cornerDiamond(cx, cy) {
+      // black backing
+      ctx.fillStyle = black;
+      ctx.beginPath();
+      ctx.moveTo(cx,      cy-ds-2);
+      ctx.lineTo(cx+ds+2, cy);
+      ctx.lineTo(cx,      cy+ds+2);
+      ctx.lineTo(cx-ds-2, cy);
+      ctx.closePath(); ctx.fill();
+      // gold fill
+      ctx.fillStyle = gold;
+      ctx.beginPath();
+      ctx.moveTo(cx,    cy-ds);
+      ctx.lineTo(cx+ds, cy);
+      ctx.lineTo(cx,    cy+ds);
+      ctx.lineTo(cx-ds, cy);
+      ctx.closePath(); ctx.fill();
+    }
+    cornerDiamond(left,  top);
+    cornerDiamond(right, top);
+    cornerDiamond(left,  bot);
+    cornerDiamond(right, bot);
+
+    ctx.textAlign    = 'center';
+    ctx.textBaseline = 'middle';
+
+    /* ── Text: "designed by Vinay" centred in bottom band ── */
+    const botMid = (botBandTop + bot) / 2;
+
+    ctx.font = `400 ${Math.round(W * 0.030)}px Cinzel, serif`;
+    ctx.fillStyle = black;
+    ctx.fillText('designed by Vinay', W/2+2, botMid+2);
+    ctx.fillStyle = gold;
+    ctx.shadowColor = gold;
+    ctx.shadowBlur  = Math.round(W * 0.02);
+    ctx.fillText('designed by Vinay', W/2, botMid);
+    ctx.shadowBlur = 0;
+
+    /* Colour label — small, just inside bottom band */
+    const norm = tiltU;
+    const idx  = Math.min(colorLabels.length - 1, Math.floor(norm * colorLabels.length));
+    ctx.font = `${Math.round(W * 0.019)}px 'Space Mono', monospace`;
+    ctx.fillStyle = goldDim;
+    ctx.fillText(colorLabels[idx], W/2, botBandTop - Math.round(H * 0.018));
+
+    ctx.restore();
+  }
+
+  /* ── Main draw ────────────────────────────────────────
+     Order:
+       1. Full-card image (if any), greyscale
+       2. Full-card colour wash (blended over image, or alone)
+       3. Specular highlight
+       4. Frame drawn on top (responds to colour)
+  ───────────────────────────────────────────────────── */
+  function draw(tx, ty) {
+    if (!W || !H) return;
+    ctx.clearRect(0, 0, W, H);
+    const tiltU = (ty + 45) / 90;
+
+    if (uploadedImage) {
+      /* Step 1: draw greyscale image full-card */
+      ctx.save();
+      ctx.filter = 'grayscale(100%) contrast(1.1) brightness(1.05)';
+      drawImageCover(uploadedImage);
+      ctx.restore();
+
+      /* Step 2: colour wash blended over */
+      ctx.save();
+      ctx.globalCompositeOperation = blendMode;
+      ctx.fillStyle = buildColorGrad(tiltU);
+      ctx.fillRect(0, 0, W, H);
+      ctx.restore();
+    } else {
+      /* No image: plain colour wash */
+      ctx.fillStyle = buildColorGrad(tiltU);
+      ctx.fillRect(0, 0, W, H);
+    }
+
+    /* Step 3: specular highlight */
+    ctx.save();
+    ctx.globalCompositeOperation = 'source-over';
+    const sx = W * (0.5 + ty / 90);
+    const sy = H * (0.5 - tx / 80);
+    const spec = ctx.createRadialGradient(sx, sy, 0, sx, sy, W * 0.8);
+    spec.addColorStop(0,   `rgba(255,255,255,${0.18 + Math.abs(ty) / 220})`);
+    spec.addColorStop(0.5, 'rgba(255,255,255,0.02)');
+    spec.addColorStop(1,   'rgba(255,255,255,0)');
+    ctx.fillStyle = spec;
+    ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+
+    /* Step 4: frame + text drawn on canvas */
+    drawFrame(tiltU, tx);
+  }
+
+  /* ── Tick ── */
+  function tick() {
+    tiltX += (targX - tiltX) * 0.1;
+    tiltY += (targY - tiltY) * 0.1;
+    const tx = Math.max(-40, Math.min(40, tiltX));
+    const ty = Math.max(-45, Math.min(45, tiltY));
+
+    wrapper.style.transform = `rotateX(${-tx * 0.65}deg) rotateY(${ty * 0.75}deg)`;
+    draw(tx, ty);
+
+    const angle  = 130 + tx * 0.5 + ty * 0.3;
+    const intens = (Math.abs(tx) + Math.abs(ty)) / 80;
+    sheen.style.background = `linear-gradient(${angle}deg,transparent 20%,rgba(255,230,140,${0.03 + intens * 0.05}) 50%,transparent 80%)`;
+
+    elPx.textContent = `X: ${tx.toFixed(1)}°`;
+    elPy.textContent = `Y: ${ty.toFixed(1)}°`;
+    elPx.style.color = Math.abs(tx) > 4 ? 'rgba(255,255,255,0.75)' : '';
+    elPy.style.color = Math.abs(ty) > 4 ? 'rgba(255,255,255,0.75)' : '';
+
+    requestAnimationFrame(tick);
+  }
+
+  /* ── Image loading ── */
+  function loadImage(file) {
+    if (!file || !file.type.startsWith('image/')) return;
+    const reader = new FileReader();
+    reader.onload = function(e) {
+      const img = new Image();
+      img.onload = function() {
+        uploadedImage = img;
+        uploadHint.classList.add('hidden');
+        clearBtn.style.display = '';
+        blendRow.classList.add('show');
+      };
+      img.src = e.target.result;
+    };
+    reader.readAsDataURL(file);
+  }
+
+  /* Use FileReader instead of createObjectURL — more reliable on mobile Safari */
+  fileInput.addEventListener('change', function() {
+    if (this.files && this.files[0]) loadImage(this.files[0]);
+  });
+
+  clearBtn.addEventListener('click', () => {
+    uploadedImage = null;
+    uploadHint.classList.remove('hidden');
+    clearBtn.style.display = 'none';
+    blendRow.classList.remove('show');
+    fileInput.value = '';
+  });
+
+  /* Drag & drop (desktop) */
+  card.addEventListener('dragover', e => e.preventDefault());
+  card.addEventListener('drop',     e => { e.preventDefault(); if (e.dataTransfer.files[0]) loadImage(e.dataTransfer.files[0]); });
+
+  /* Blend chips */
+  blendRow.querySelectorAll('.blend-chip').forEach(chip => {
+    chip.addEventListener('click', () => {
+      blendRow.querySelectorAll('.blend-chip').forEach(c => c.classList.remove('active'));
+      chip.classList.add('active');
+      blendMode = chip.dataset.blend;
+    });
+  });
+
+  /* ── Mouse ── */
+  let dragging = false, lastM = { x: 0, y: 0 };
+  card.addEventListener('mousedown', e => { if (!introDone) return; dragging = true; lastM = { x: e.clientX, y: e.clientY }; });
+  window.addEventListener('mouseup',  () => { dragging = false; if (!gyroOn) { targX = 0; targY = 0; } });
+  window.addEventListener('mousemove', e => {
+    if (dragging) {
+      targY = Math.max(-45, Math.min(45, targY + (e.clientX - lastM.x) * 0.55));
+      targX = Math.max(-40, Math.min(40, targX - (e.clientY - lastM.y) * 0.55));
+      lastM = { x: e.clientX, y: e.clientY };
+    } else if (!gyroOn && introDone) {
+      const r = card.getBoundingClientRect();
+      targY = ((e.clientX - r.left - r.width  / 2) / (r.width  / 2)) * 26;
+      targX = ((e.clientY - r.top  - r.height / 2) / (r.height / 2)) * 20;
+    }
+  });
+
+  /* ── Touch ── */
+  let lastT = null;
+  card.addEventListener('touchstart', e => { lastT = { x: e.touches[0].clientX, y: e.touches[0].clientY }; e.preventDefault(); }, { passive: false });
+  card.addEventListener('touchmove',  e => {
+    if (!lastT) return;
+    targY = Math.max(-45, Math.min(45, targY + (e.touches[0].clientX - lastT.x) * 0.65));
+    targX = Math.max(-40, Math.min(40, targX - (e.touches[0].clientY - lastT.y) * 0.65));
+    lastT = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    e.preventDefault();
+  }, { passive: false });
+  card.addEventListener('touchend', () => { lastT = null; if (!gyroOn) { targX = 0; targY = 0; } });
+
+  /* ── Gyroscope ── */
+  function onOrientation(e) {
+    if (!gyroOn) return;
+    targY = Math.max(-45, Math.min(45,  (e.gamma || 0) * 0.9));
+    targX = Math.max(-40, Math.min(40, ((e.beta  || 0) - 45) * 0.6));
+  }
+  function activateGyro() {
+    window.addEventListener('deviceorientation', onOrientation, true);
+    gyroOn = true;
+    gyroBtn.textContent = 'Gyroscope Active ✦';
+    gyroBtn.classList.add('active');
+    modeTag.textContent = 'Gyroscope mode';
+  }
+  gyroBtn.addEventListener('click', function() {
+    if (gyroOn) {
+      window.removeEventListener('deviceorientation', onOrientation, true);
+      gyroOn = false; gyroBtn.textContent = 'Enable Gyroscope';
+      gyroBtn.classList.remove('active'); modeTag.textContent = 'Mouse / Touch mode';
+      targX = 0; targY = 0; return;
+    }
+    if (typeof DeviceOrientationEvent === 'undefined') { gyroBtn.textContent = 'No Gyro on Device'; return; }
+    if (typeof DeviceOrientationEvent.requestPermission === 'function') {
+      DeviceOrientationEvent.requestPermission()
+        .then(res => {
+          if (res === 'granted') activateGyro();
+          else { gyroBtn.textContent = 'Permission Denied'; modeTag.textContent = 'Use drag / touch instead'; }
+        })
+        .catch(() => { gyroBtn.textContent = 'Permission Error'; });
+    } else { activateGyro(); }
+  });
+
+  /* ── Init ── */
+  resize();
+  window.addEventListener('resize', () => { resize(); });
+  tick();
+
+  /* Intro sweep */
+  const T = 2600, t0 = performance.now();
+  (function sweep(now) {
+    const p = Math.min(1, (now - t0) / T);
+    targY = Math.sin(p * Math.PI * 2) * 40;
+    targX = Math.cos(p * Math.PI * 1.5) * 16;
+    if (p < 1) requestAnimationFrame(sweep);
+    else { targX = 0; targY = 0; introDone = true; }
+  })(t0);
+})();
+</script>
+
+</body>
+</html>
